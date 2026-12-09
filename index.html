@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>HandOS: Spatial 3D Particle &amp; Physics Lab</title>
+<meta name="claude:search" content="HandOS is an interactive 3D particle lab with 25,000 glowing particles that morph between a sphere, torus knot, spiral galaxy, cube lattice and double helix. Control it with the mouse or with webcam hand gestures (pinch, fist, open palm, two-hand scale). Dark sci-fi HUD in the style of a Jarvis hologram interface.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+:root{--a:0,229,255;color-scheme:dark;box-sizing:border-box}
+html,body{height:100%;margin:0;background:#000;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif;color:#cfeaf0}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.glass{background:rgba(6,12,18,.55);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(var(--a),.28);border-radius:14px;box-shadow:0 0 24px rgba(var(--a),.12),inset 0 0 18px rgba(var(--a),.05)}
+.hud{position:fixed;z-index:5}
+.btn{font:600 11px/1 ui-monospace,Consolas,monospace;letter-spacing:.06em;padding:8px 10px;border-radius:8px;border:1px solid rgba(var(--a),.3);background:rgba(var(--a),.06);color:#bfe9f2;cursor:pointer;transition:all .15s}
+.btn:hover{background:rgba(var(--a),.2);border-color:rgb(var(--a))}
+.btn.on{background:rgba(var(--a),.28);border-color:rgb(var(--a));color:#fff;box-shadow:0 0 12px rgba(var(--a),.5)}
+.lbl{font:11px ui-monospace,Consolas,monospace;color:rgba(var(--a),.8)}
+#badge{font:700 12px ui-monospace,Consolas,monospace;letter-spacing:.12em;color:rgb(var(--a));text-shadow:0 0 10px rgba(var(--a),.8)}
+#pip video,#pip canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="hud glass p-4" style="top:calc(12px + env(safe-area-inset-top,0px));left:12px;width:230px">
+  <div class="text-lg font-semibold tracking-wide text-white">HandOS</div>
+  <div class="lbl mb-3">Spatial 3D particle &amp; physics lab</div>
+  <div class="flex items-center gap-2 mb-3"><span class="inline-block w-2 h-2 rounded-full" style="background:rgb(var(--a));box-shadow:0 0 8px rgb(var(--a))"></span><span id="badge">MOUSE MODE</span></div>
+  <div class="lbl grid grid-cols-2 gap-y-1"><span>Particles</span><span id="pc" class="text-right text-white">25,000</span><span>FPS</span><span id="fps" class="text-right text-white">--</span><span>Input</span><span id="inp" class="text-right text-white">Mouse</span><span>Scale</span><span id="sc" class="text-right text-white">1.00x</span></div>
+</div>
+
+<div class="hud glass p-3" style="bottom:calc(12px + env(safe-area-inset-bottom,0px));left:12px;width:min(340px,calc(100vw - 24px))">
+  <div class="lbl mb-1">Formation (keys 1-5)</div>
+  <div id="shapes" class="flex flex-wrap gap-1.5 mb-3"></div>
+  <div class="lbl mb-1">Color theme</div>
+  <div id="themes" class="flex flex-wrap gap-1.5 mb-3"></div>
+  <div class="flex gap-1.5">
+    <button class="btn flex-1" id="shock">SHOCKWAVE (space)</button>
+    <button class="btn flex-1" id="cam">ENABLE WEBCAM</button>
+  </div>
+</div>
+
+<div class="hud glass p-3 hidden md:block" style="top:calc(12px + env(safe-area-inset-top,0px));right:12px;width:250px">
+  <div class="lbl mb-1 text-white">Controls</div>
+  <div class="lbl" style="line-height:1.6">
+    Mouse: move to orbit and repel, hold click to attract, scroll to scale.<br>
+    Open palm: orbit and push particles.<br>
+    Pinch: gravity attractor.<br>
+    Fist, then open: compress, then shockwave.<br>
+    Two hands: spread or pinch to scale.
+  </div>
+</div>
+
+<div id="pip" class="hud glass hidden overflow-hidden" style="bottom:calc(12px + env(safe-area-inset-bottom,0px));right:12px;width:min(240px,40vw);aspect-ratio:4/3;padding:0">
+  <video id="vid" playsinline muted></video><canvas id="ov"></canvas>
+</div>
+
+<div id="toast" class="hud glass hidden px-4 py-2" style="top:calc(14px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);max-width:90vw;font-size:12px;color:#ffd7a8;border-color:rgba(255,180,80,.5)"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const N=25000;
+const THEMES={
+ 'FUSION':{a:'0,229,255',s:[0x00e5ff,0xffb800,0xff2bd6]},
+ 'ARC REACTOR':{a:'0,229,255',s:[0x00b8ff,0x00f0ff,0xe8ffff]},
+ 'SOLAR GOLD':{a:'255,184,0',s:[0xff7a00,0xffb800,0xfff2c0]},
+ 'CYBER MAGENTA':{a:'255,43,214',s:[0xff2bd6,0x8a2bff,0x00e5ff]}
+};
+let renderer;
+try{renderer=new THREE.WebGLRenderer({canvas:$('c'),antialias:false,powerPreference:'high-performance'});}
+catch(e){toast('WebGL is not available in this browser.');throw e;}
+renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
+renderer.setClearColor(0x000000,1);
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(60,1,.1,500);camera.position.z=62;
+const group=new THREE.Group();scene.add(group);
+
+// glow sprite texture
+function glowTex(){const cv=document.createElement('canvas');cv.width=cv.height=64;const g=cv.getContext('2d');
+ const gr=g.createRadialGradient(32,32,0,32,32,32);gr.addColorStop(0,'rgba(255,255,255,1)');gr.addColorStop(.25,'rgba(255,255,255,.55)');gr.addColorStop(1,'rgba(255,255,255,0)');
+ g.fillStyle=gr;g.fillRect(0,0,64,64);return new THREE.CanvasTexture(cv);}
+const tex=glowTex();
+
+// particle buffers
+const pos=new Float32Array(N*3),vel=new Float32Array(N*3),tgt=new Float32Array(N*3);
+const col=new Float32Array(N*3),cur=new Float32Array(N*3),tc=new Float32Array(N*3);
+const gt=new Float32Array(N),kA=new Float32Array(N),rA=new Float32Array(N),rB=new Float32Array(N),rC=new Float32Array(N);
+for(let i=0;i<N;i++){rA[i]=Math.random();rB[i]=Math.random();rC[i]=Math.random();kA[i]=2.6+Math.random()*3.2;
+ const u=Math.random()*2-1,th=Math.random()*6.283,r=Math.sqrt(1-u*u),R=70+Math.random()*40;
+ pos[i*3]=R*r*Math.cos(th);pos[i*3+1]=R*u;pos[i*3+2]=R*r*Math.sin(th);}
+const geo=new THREE.BufferGeometry();
+geo.setAttribute('position',new THREE.BufferAttribute(pos,3).setUsage(THREE.DynamicDrawUsage));
+geo.setAttribute('color',new THREE.BufferAttribute(col,3).setUsage(THREE.DynamicDrawUsage));
+const mat=new THREE.PointsMaterial({size:.75,map:tex,vertexColors:true,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,sizeAttenuation:true});
+const points=new THREE.Points(geo,mat);points.frustumCulled=false;group.add(points);
+
+// attractor sprite + shock ring
+const attr=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,color:0x00e5ff,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,opacity:0}));
+scene.add(attr);
+const ring=new THREE.Mesh(new THREE.RingGeometry(.92,1,64),new THREE.MeshBasicMaterial({color:0x00e5ff,transparent:true,opacity:0,side:THREE.DoubleSide,depthWrite:false,blending:THREE.AdditiveBlending}));
+scene.add(ring);let ringT=0;
+
+// formations
+const TAU=Math.PI*2;
+const SHAPES={
+ 'SPHERE':(i,o)=>{const y=1-2*(i+.5)/N,r=Math.sqrt(1-y*y),th=i*2.399963,R=19+(rA[i]-.5)*1.4;o[0]=R*r*Math.cos(th);o[1]=R*y;o[2]=R*r*Math.sin(th);},
+ 'TORUS KNOT':(i,o)=>{const t=i/N*TAU,r=Math.cos(3*t)+2,s=7.2;o[0]=s*r*Math.cos(2*t)+(rA[i]-.5)*3;o[1]=s*r*Math.sin(2*t)+(rB[i]-.5)*3;o[2]=-s*Math.sin(3*t)+(rC[i]-.5)*3;},
+ 'SPIRAL GALAXY':(i,o)=>{const arm=i%4,rr=Math.pow(rA[i],.7)*26+1.5,ang=arm*Math.PI/2+rr*.28+(rB[i]-.5)*1.1;o[0]=rr*Math.cos(ang);o[2]=rr*Math.sin(ang);o[1]=(rC[i]-.5)*Math.max(.8,6-rr*.18);},
+ '3D CUBE LATTICE':(i,o)=>{const n=30,sp=1.25,h=(n-1)/2;o[0]=((i%n)-h)*sp+(rA[i]-.5)*.1;o[1]=((Math.floor(i/n)%n)-h)*sp+(rB[i]-.5)*.1;o[2]=(Math.floor(i/(n*n))-h)*sp+(rC[i]-.5)*.1;},
+ 'DOUBLE HELIX':(i,o)=>{const h=(rA[i]*2-1)*24,a=h*.45,R=9,k=i%10,j=.4;
+  if(k>=8){const s=rB[i]*2-1;o[0]=R*s*Math.cos(a);o[1]=h;o[2]=R*s*Math.sin(a);}
+  else{const p=k<4?0:Math.PI;o[0]=R*Math.cos(a+p)+(rB[i]-.5)*j*2;o[1]=h+(rC[i]-.5)*j*2;o[2]=R*Math.sin(a+p)+(rB[i]-.5)*j;}}
+};
+const tmp=[0,0,0];let shapeName='SPHERE';
+function setShape(n){shapeName=n;const f=SHAPES[n];
+ for(let i=0;i<N;i++){f(i,tmp);tgt[i*3]=tmp[0];tgt[i*3+1]=tmp[1];tgt[i*3+2]=tmp[2];
+  gt[i]=Math.min(1,Math.max(0,(tmp[0]*.6+tmp[1]*.8)/56+.5+(rA[i]-.5)*.22));}
+ applyTheme(themeName);
+ [...$('shapes').children].forEach(b=>b.classList.toggle('on',b.dataset.k===n));}
+let themeName='FUSION';
+function applyTheme(n){themeName=n;const T=THEMES[n],cs=T.s.map(h=>new THREE.Color(h));
+ const lut=new Float32Array(65*3),c=new THREE.Color();
+ for(let k=0;k<=64;k++){const t=k/64*2,seg=Math.min(1,Math.floor(t)),f=t-seg;c.copy(cs[seg]).lerp(cs[seg+1],f);lut[k*3]=c.r;lut[k*3+1]=c.g;lut[k*3+2]=c.b;}
+ for(let i=0;i<N;i++){const k=Math.round(gt[i]*64)*3;tc[i*3]=lut[k];tc[i*3+1]=lut[k+1];tc[i*3+2]=lut[k+2];}
+ document.documentElement.style.setProperty('--a',T.a);
+ const ac=new THREE.Color(`rgb(${T.a})`);attr.material.color.copy(ac);ring.material.color.copy(ac);
+ [...$('themes').children].forEach(b=>b.classList.toggle('on',b.dataset.k===n));}
+
+// UI
+Object.keys(SHAPES).forEach((k,i)=>{const b=document.createElement('button');b.className='btn';b.textContent=k;b.dataset.k=k;b.onclick=()=>setShape(k);$('shapes').appendChild(b);});
+Object.keys(THEMES).forEach(k=>{const b=document.createElement('button');b.className='btn';b.textContent=k;b.dataset.k=k;b.onclick=()=>applyTheme(k);$('themes').appendChild(b);});
+function toast(m,ms=6000){const t=$('toast');t.textContent=m;t.classList.remove('hidden');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.add('hidden'),ms);}
+addEventListener('keydown',e=>{const k=Object.keys(SHAPES)[+e.key-1];if(k)setShape(k);if(e.code==='Space'){e.preventDefault();shock(0,0,0);}});
+$('shock').onclick=()=>shock(0,0,0);
+function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();camera.updateMatrixWorld();}
+addEventListener('resize',resize);resize();
+
+// geometry helpers
+const _v=new THREE.Vector3(),_w=new THREE.Vector3(),_l=new THREE.Vector3();
+function worldAt(nx,ny,out){_v.set(nx,ny,.5).unproject(camera);_v.sub(camera.position).normalize();return out.copy(camera.position).addScaledVector(_v,-camera.position.z/_v.z);}
+let pendingShock=null;
+function shock(wx,wy,wz){pendingShock=[wx,wy,wz];}
+function doShock(w){group.updateMatrixWorld();_l.set(w[0],w[1],w[2]);group.worldToLocal(_l);
+ for(let i=0;i<N;i++){const i3=i*3,dx=pos[i3]-_l.x,dy=pos[i3+1]-_l.y,dz=pos[i3+2]-_l.z,d=Math.sqrt(dx*dx+dy*dy+dz*dz)+.01,s=(90/(1+d*.035))*(.6+rA[i]*.8)/d;
+  vel[i3]+=dx*s;vel[i3+1]+=dy*s;vel[i3+2]+=dz*s;}
+ ring.position.set(w[0],w[1],w[2]);ringT=1;}
+
+// mouse input
+const mouse={x:0,y:0,active:false,down:false};
+addEventListener('pointermove',e=>{mouse.x=e.clientX/innerWidth*2-1;mouse.y=-(e.clientY/innerHeight*2-1);mouse.active=true;});
+$('c').addEventListener('pointerdown',e=>{mouse.down=true;mouse.x=e.clientX/innerWidth*2-1;mouse.y=-(e.clientY/innerHeight*2-1);mouse.active=true;});
+addEventListener('pointerup',()=>mouse.down=false);
+addEventListener('wheel',e=>{scaleT=Math.min(2.6,Math.max(.35,scaleT*(e.deltaY>0?.92:1.08)));},{passive:true});
+
+// hand tracking
+const H={t:0,list:[],dist:0};let camOn=false,stream=null,hands=null,busy=false,fistSince=0,prevG='';
+const CONN=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const ov=$('ov'),octx=ov.getContext('2d');
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function classify(lm){const palm=dist(lm[0],lm[9])||.1,pd=dist(lm[4],lm[8])/palm;
+ let ext=0;[[8,6],[12,10],[16,14],[20,18]].forEach(([t,p])=>{if(dist(lm[t],lm[0])>dist(lm[p],lm[0])*1.02)ext++;});
+ const g=pd<.3?'pinch':ext===0?'fist':ext>=3?'open':'other';
+ return {g,px:(1-lm[9].x)*2-1,py:-(lm[9].y*2-1),ax:(1-(lm[4].x+lm[8].x)/2)*2-1,ay:-((lm[4].y+lm[8].y)/2*2-1),mx:lm[9].x,my:lm[9].y};}
+function onResults(r){
+ ov.width=r.image.width||640;ov.height=r.image.height||480;octx.clearRect(0,0,ov.width,ov.height);
+ const L=r.multiHandLandmarks||[];
+ octx.lineWidth=2.5;octx.strokeStyle='#00e5ff';octx.fillStyle='#e8ffff';octx.shadowColor='#00e5ff';octx.shadowBlur=10;
+ L.forEach(lm=>{octx.beginPath();CONN.forEach(([a,b])=>{octx.moveTo(lm[a].x*ov.width,lm[a].y*ov.height);octx.lineTo(lm[b].x*ov.width,lm[b].y*ov.height);});octx.stroke();
+  lm.forEach(p=>{octx.beginPath();octx.arc(p.x*ov.width,p.y*ov.height,3,0,TAU);octx.fill();});});
+ const now=performance.now();H.list=L.map(classify);H.t=now;
+ if(L.length>=2){H.dist=Math.hypot((H.list[0].mx-H.list[1].mx)*1.333,H.list[0].my-H.list[1].my);prevG='';fistSince=0;}
+ else if(L.length===1){const h=H.list[0];
+  if(h.g==='fist'){if(!fistSince)fistSince=now;}
+  else{if(prevG==='fist'&&fistSince&&now-fistSince>200&&h.g==='open'){const w=worldAt(h.px,h.py,new THREE.Vector3());shock(w.x,w.y,w.z);}fistSince=0;}
+  prevG=h.g;}
+ else{fistSince=0;prevG='';}
+}
+function loadScript(src){return new Promise((res,rej)=>{if(window.Hands)return res();const s=document.createElement('script');s.src=src;s.crossOrigin='anonymous';s.onload=res;s.onerror=()=>rej(new Error('Could not load the MediaPipe library.'));document.head.appendChild(s);});}
+async function startCam(){
+ const btn=$('cam');btn.textContent='STARTING...';
+ try{
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('Camera API is not available here.');
+  stream=await navigator.mediaDevices.getUserMedia({video:{width:640,height:480,facingMode:'user'},audio:false});
+  $('vid').srcObject=stream;await $('vid').play();$('pip').classList.remove('hidden');
+  await loadScript('https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js');
+  hands=new Hands({locateFile:f=>'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/'+f});
+  hands.setOptions({maxNumHands:2,modelComplexity:1,minDetectionConfidence:.6,minTrackingConfidence:.5});
+  hands.onResults(onResults);await hands.initialize();
+  camOn=true;btn.textContent='DISABLE WEBCAM';btn.classList.add('on');pump();
+ }catch(e){
+  stopCam();
+  const n=e&&e.name;
+  toast(n==='NotAllowedError'||n==='SecurityError'?'Camera permission was denied. Allow camera access for this site and try again. Mouse mode is still active.':n==='NotFoundError'?'No camera found. Mouse mode is still active.':'Hand tracking could not start: '+(e.message||e)+' Mouse mode is still active.',9000);
+ }}
+function stopCam(){camOn=false;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;hands=null;H.list=[];
+ $('pip').classList.add('hidden');$('cam').textContent='ENABLE WEBCAM';$('cam').classList.remove('on');}
+let errs=0;
+async function pump(){if(!camOn)return;const v=$('vid');
+ if(!busy&&v.readyState>=2){busy=true;try{await hands.send({image:v});errs=0;}catch(e){if(++errs>5){toast('Hand tracking stopped: '+(e.message||e));stopCam();return;}}busy=false;}
+ requestAnimationFrame(pump);}
+$('cam').onclick=()=>camOn?stopCam():startCam();
+
+// main loop
+let scaleT=1,scale=1,rotXT=0,rotYT=0,spin=0,cs=1,last=performance.now(),fc=0,ft=last,hx=0,hy=0;
+const P={x:0,y:0,z:0};
+function frame(now){
+ requestAnimationFrame(frame);
+ const dt=Math.min(.033,(now-last)/1000||.016);last=now;
+ // input resolution
+ let mode=0,ix=0,iy=0,compress=false,status='MOUSE MODE',src='Mouse';
+ const live=camOn&&H.list.length&&now-H.t<300;
+ if(live){src='Hand';
+  if(H.list.length>=2){scaleT=Math.min(2.6,Math.max(.35,H.dist*3.2));status='TWO-HAND SCALE';
+   rotYT=((H.list[0].px+H.list[1].px)/2)*1.1;}
+  else{const h=H.list[0];hx+=(h.px-hx)*.5;hy+=(h.py-hy)*.5;
+   if(h.g==='pinch'){mode=2;ix=h.ax;iy=h.ay;status='PINCH ATTRACTOR';}
+   else if(h.g==='fist'){compress=true;status=fistSince&&now-fistSince>200?'SHOCKWAVE READY':'FIST COMPRESSING';rotYT=hx*1.1;rotXT=-hy*.8;}
+   else{mode=1;ix=hx;iy=hy;rotYT=hx*1.1;rotXT=-hy*.8;status=h.g==='open'?'OPEN PALM ORBIT':'HAND TRACKED';}}
+ }else{
+  if(mouse.active){mode=mouse.down?2:1;ix=mouse.x;iy=mouse.y;rotYT=mouse.x*.9;rotXT=-mouse.y*.6;}
+  status=mouse.down?'MOUSE ATTRACTOR':camOn?'NO HAND DETECTED':'MOUSE MODE';}
+ if(pendingShock){doShock(pendingShock);pendingShock=null;status='SHOCKWAVE!';}
+ $('badge').textContent=status;$('inp').textContent=src;
+ // group transform
+ spin+=dt*.12;
+ group.rotation.y+=((rotYT+spin)-group.rotation.y)*Math.min(1,dt*4);
+ group.rotation.x+=(rotXT-group.rotation.x)*Math.min(1,dt*4);
+ scale+=(scaleT-scale)*Math.min(1,dt*5);group.scale.setScalar(scale);group.updateMatrixWorld();
+ cs+=((compress?.22:1)-cs)*Math.min(1,dt*(compress?6:9));
+ // interactor in local space
+ let lx=0,ly=0,lz=0,R=0;
+ if(mode){worldAt(ix,iy,_w);_l.copy(_w);group.worldToLocal(_l);lx=_l.x;ly=_l.y;lz=_l.z;R=(mode===2?24:10)/scale;
+  attr.position.copy(_w);attr.material.opacity=mode===2?.9:.28;const sz=(mode===2?7+Math.sin(now*.012)*1.5:4)*1;attr.scale.set(sz,sz,1);}
+ else attr.material.opacity=0;
+ const R2=R*R,damp=Math.exp(-3.2*dt),cl=Math.min(1,dt*3);
+ for(let i=0;i<N;i++){const i3=i*3;
+  let px=pos[i3],py=pos[i3+1],pz=pos[i3+2],vx=vel[i3],vy=vel[i3+1],vz=vel[i3+2];
+  const k=kA[i]*(compress?1.6:1)*dt;
+  vx+=(tgt[i3]*cs-px)*k;vy+=(tgt[i3+1]*cs-py)*k;vz+=(tgt[i3+2]*cs-pz)*k;
+  if(mode){const dx=px-lx,dy=py-ly,dz=pz-lz,d2=dx*dx+dy*dy+dz*dz;
+   if(d2<R2){const d=Math.sqrt(d2)+.05,f=1-d/R;
+    if(mode===1){const s=f*f*260*dt/d;vx+=dx*s;vy+=dy*s;vz+=dz*s;}
+    else{const s=f*300*dt/d;vx-=dx*s;vy-=dy*s;vz-=dz*s;vx+=-dy/d*f*70*dt;vy+=dx/d*f*70*dt;}}}
+  if(compress){vx+=(rA[i]-.5)*30*dt;vy+=(rB[i]-.5)*30*dt;vz+=(rC[i]-.5)*30*dt;}
+  vx*=damp;vy*=damp;vz*=damp;
+  pos[i3]=px+vx*dt;pos[i3+1]=py+vy*dt;pos[i3+2]=pz+vz*dt;vel[i3]=vx;vel[i3+1]=vy;vel[i3+2]=vz;
+  const b=.7+Math.min(Math.sqrt(vx*vx+vy*vy+vz*vz)*.03,1.1);
+  cur[i3]+=(tc[i3]-cur[i3])*cl;cur[i3+1]+=(tc[i3+1]-cur[i3+1])*cl;cur[i3+2]+=(tc[i3+2]-cur[i3+2])*cl;
+  col[i3]=cur[i3]*b;col[i3+1]=cur[i3+1]*b;col[i3+2]=cur[i3+2]*b;}
+ geo.attributes.position.needsUpdate=true;geo.attributes.color.needsUpdate=true;
+ if(ringT>0){ringT-=dt*1.3;const e=Math.max(0,ringT);ring.scale.setScalar(2+(1-e)*60);ring.material.opacity=e*.8;}
+ renderer.render(scene,camera);
+ fc++;if(now-ft>500){$('fps').textContent=Math.round(fc*1000/(now-ft));fc=0;ft=now;$('sc').textContent=scale.toFixed(2)+'x';}
+}
+$('pc').textContent=N.toLocaleString('en-US');
+setShape('SPHERE');cur.set(tc);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
